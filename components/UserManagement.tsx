@@ -2,8 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import { UserPlus, Shield, Mail, Trash2, Edit3, CheckCircle2, XCircle, Lock, Eye, EyeOff, X, Save, Clock, Power, Award, CalendarDays, Briefcase, ChevronDown, ChevronUp, Copy, Plus, AlertCircle, DollarSign } from 'lucide-react';
 import { SystemUser, PermissionSet, WorkSchedule, DaySchedule, ScheduleException } from '../types';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
-import { auth } from '../firebase';
+import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
+import { secondaryAuth } from '../firebase';
 
 interface UserManagementProps {
   users: SystemUser[];
@@ -49,6 +49,7 @@ const UserManagement: React.FC<UserManagementProps> = ({ users, onUpdateUser, on
   const [showExceptionForm, setShowExceptionForm] = useState(false);
 
   const activeUsers = users.filter(user => user.active === true);
+  const pendingUsers = users.filter(user => user.pending === true && !user.active);
 
   const togglePermission = (user: SystemUser, permission: keyof PermissionSet) => {
     if (user.role === 'MASTER') return;
@@ -147,7 +148,9 @@ const UserManagement: React.FC<UserManagementProps> = ({ users, onUpdateUser, on
         canManageShortages: true,
         canManageCash: false,
         canViewConferencia: formUser.role !== 'EMPLOYEE',
-        canManageConferencia: formUser.role !== 'EMPLOYEE'
+        canManageConferencia: formUser.role !== 'EMPLOYEE',
+        canViewCompras: formUser.role !== 'EMPLOYEE',
+        canManageCompras: formUser.role !== 'EMPLOYEE'
       }
     };
 
@@ -157,8 +160,9 @@ const UserManagement: React.FC<UserManagementProps> = ({ users, onUpdateUser, on
         if (!formUser.password) return alert("Senha é obrigatória para novos usuários.");
         let newUser = userData;
         try {
+          // Usa instância SECUNDÁRIA para não deslogar o MASTER logado
           const firebaseCredential = await createUserWithEmailAndPassword(
-            auth,
+            secondaryAuth,
             formUser.email,
             formUser.password
           );
@@ -167,11 +171,17 @@ const UserManagement: React.FC<UserManagementProps> = ({ users, onUpdateUser, on
             id: firebaseCredential.user.uid,
             firebaseUid: firebaseCredential.user.uid,
           };
+          // Desloga a sessão secundária imediatamente após criar o usuário
+          await signOut(secondaryAuth);
         } catch (firebaseErr: any) {
           if (firebaseErr.code === 'auth/email-already-in-use') {
-            alert('Este email já está cadastrado no Firebase Auth. Use outro email ou contate o suporte.');
+            alert('Este email já está cadastrado no Firebase Auth.\nUse outro email ou contate o suporte.');
+          } else if (firebaseErr.code === 'auth/weak-password') {
+            alert('Senha muito fraca. Use no mínimo 6 caracteres.');
+          } else if (firebaseErr.code === 'auth/invalid-email') {
+            alert('Email inválido. Verifique o endereço digitado.');
           } else {
-            alert('Erro ao criar conta: ' + firebaseErr.message);
+            alert('Erro ao criar conta no Firebase: ' + firebaseErr.message);
           }
           return;
         }
@@ -246,6 +256,23 @@ const UserManagement: React.FC<UserManagementProps> = ({ users, onUpdateUser, on
       </div>
 
       <div className="grid grid-cols-1 gap-4">
+        {pendingUsers.length > 0 && (
+          <div className="bg-rose-50 border border-rose-200 rounded-3xl p-5 space-y-3">
+            <p className="text-xs font-black text-rose-700 uppercase tracking-widest">● Pedidos de acesso ({pendingUsers.length})</p>
+            {pendingUsers.map(u => (
+              <div key={u.id} className="bg-white rounded-2xl border p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-black text-sm text-slate-800 truncate">{u.name}</p>
+                  <p className="text-xs text-slate-500 truncate">{u.email}</p>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button onClick={() => onUpdateUser({ ...u, active: true, pending: false })} className="px-3 py-2 bg-emerald-600 text-white rounded-xl text-[10px] font-black uppercase">Aprovar</button>
+                  <button onClick={() => { if (confirm('Recusar este pedido de acesso?')) onUpdateUser({ ...u, active: false, pending: false }); }} className="px-3 py-2 bg-slate-100 text-slate-600 rounded-xl text-[10px] font-black uppercase">Recusar</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {activeUsers.map(user => (
           <div key={user.id} className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col lg:flex-row lg:items-center gap-6 group hover:border-amber-400 transition-all shadow-sm">
             <div className="flex items-center gap-4 lg:w-1/4 cursor-pointer" onClick={() => openEditModal(user)}>
@@ -273,7 +300,9 @@ const UserManagement: React.FC<UserManagementProps> = ({ users, onUpdateUser, on
                     { key: 'canManageShortages', label: 'Estoque' },
                     { key: 'canManageCash', label: 'Op. Caixa' },
                     { key: 'canViewConferencia', label: 'Conf. (Ver/Exec)' },
-                    { key: 'canManageConferencia', label: 'Conf. (Gerenciar)' }
+                    { key: 'canManageConferencia', label: 'Conf. (Gerenciar)' },
+                    { key: 'canViewCompras', label: 'Compras/Notas (Ver)' },
+                    { key: 'canManageCompras', label: 'Compras/Notas (Gerenciar)' }
                 ].map(p => (
                     <button
                     key={p.key}

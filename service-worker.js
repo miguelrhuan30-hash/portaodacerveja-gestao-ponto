@@ -1,5 +1,5 @@
 
-const CACHE_NAME = 'pdc-v76-deploy-2026';
+const CACHE_NAME = 'pdc-v79-netfirst-2026';
 const urlsToCache = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (event) => {
@@ -35,7 +35,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Apenas requisições GET locais vão para o cache
+  // 3a. Navegação (a página em si): REDE PRIMEIRO, para sempre pegar a versão nova do app.
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match('/index.html'))
+    );
+    return;
+  }
+
+  // 3. Demais requisições GET locais vão para o cache
   event.respondWith(
     caches.match(event.request).then((response) => {
       return response || fetch(event.request).catch(() => {

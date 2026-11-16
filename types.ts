@@ -187,6 +187,8 @@ export interface PermissionSet {
   canManageCash: boolean; // Nova permissão
   canViewConferencia?: boolean;
   canManageConferencia?: boolean;
+  canViewCompras?: boolean;   // Compras da semana + Notas (ver/executar)
+  canManageCompras?: boolean; // Compras/Notas (gerenciar: importar lista, apagar)
 }
 
 export interface SystemUser {
@@ -205,6 +207,7 @@ export interface SystemUser {
   points: number;
   firebaseUid?: string;
   fcmToken?: string;
+  pending?: boolean; // Pediu acesso pelo "Criar conta com Google" e aguarda aprovação do dono
 }
 
 export enum AppTab {
@@ -218,7 +221,49 @@ export enum AppTab {
   SCHEDULE = 'escala',
   CASH = 'caixa',
   FINANCIAL = 'financeiro',
-  CONFERENCIA = 'conferencia'
+  CONFERENCIA = 'conferencia',
+  COMPRAS = 'compras',
+  NOTAS = 'notas'
+}
+
+export type PurchaseItemStatus = 'PENDENTE' | 'PEDIDO' | 'RECEBIDO';
+
+export interface PurchaseItem {
+  id: string;
+  supplier: string;
+  name: string;
+  code?: string;
+  priority: number;      // 1 = nunca pode faltar
+  qty: number;           // quantidade a pedir (em unidades)
+  unitCost?: number;
+  status: PurchaseItemStatus;
+  note?: string;
+  updatedAt?: number;
+  updatedBy?: string;
+}
+
+export interface PurchaseList {
+  id: string;
+  title: string;         // ex.: Semana 16 a 22/11
+  createdAt: number;
+  createdBy: string;
+  archived?: boolean;
+  items: PurchaseItem[];
+}
+
+export type InvoiceNoteStatus = 'ENVIADA' | 'LANCADA';
+
+export interface InvoiceNote {
+  id: string;
+  supplier: string;
+  noteDate: string;      // AAAA-MM-DD
+  value?: number;
+  note?: string;
+  photoUrls: string[];
+  status: InvoiceNoteStatus;  // LANCADA = custo/estoque já lançado no Menu
+  createdAt: number;
+  createdBy: string;
+  processedAt?: number;
 }
 
 export interface StockProduct {
@@ -240,4 +285,27 @@ export interface StockConference {
   totalItems: number;
   doneItems: number;
   status: 'pending' | 'done';
+  // Gatilho de ajuste: quando a contagem é enviada, fica aguardando o ajuste de estoque no Menu
+  adjustStatus?: 'AGUARDANDO_AJUSTE' | 'AJUSTADA';
+  sentAt?: number;
+  sentBy?: string;
+  adjustedAt?: number;
+}
+
+export type CheckAlertStatus = 'ABERTO' | 'CONFERIDO' | 'AJUSTADO';
+
+// Aviso de item a conferir (alguém viu algo estranho no estoque)
+export interface CheckAlert {
+  id: string;
+  productName: string;
+  code?: string;
+  reason: string;          // ex.: sistema mostra esgotado, mas tem na prateleira
+  seenQty?: number;        // quantidade vista/que o sistema mostra
+  countedQty?: number;     // contagem física feita na conferência
+  status: CheckAlertStatus;
+  createdAt: number;
+  createdBy: string;
+  checkedAt?: number;
+  checkedBy?: string;
+  adjustedAt?: number;
 }

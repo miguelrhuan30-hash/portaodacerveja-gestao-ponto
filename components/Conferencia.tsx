@@ -4,6 +4,7 @@ import { collection, onSnapshot, addDoc, updateDoc, doc, deleteDoc, query, order
 import { db } from '../firebase';
 import { SystemUser, StockConference, StockProduct } from '../types';
 import * as XLSX from 'xlsx';
+import AvisosConferir from './AvisosConferir';
 
 interface ConferenciaProps {
   currentUser: SystemUser;
@@ -31,23 +32,57 @@ const parseCSV = (text: string) => {
   }).filter(r => r['Código'] && r['Nome']);
 };
 
+// Exporta SOMENTE os itens já contados, no formato do modelo do Menu Integrado.
+// A contagem física vai na coluna "Saldo" (define o estoque exato). A coluna
+// "Movimentação" fica vazia de propósito: ela SOMARIA ao estoque em vez de substituir.
 const exportExcel = (conference: StockConference) => {
-  const rows = conference.products.map(p => ({
-    Categoria: p.Categoria,
-    'Código': p['Código'],
-    Nome: p.Nome,
-    Quantidade: p.Quantidade,
-    Medida: p.Medida,
-    'Movimentação': p.mov !== '' ? Number(p.mov) : '',
-  }));
+  const rows = conference.products
+    .filter(p => p.done && p.mov !== '')
+    .map(p => ({
+      Categoria: p.Categoria,
+      'Código': p['Código'],
+      Nome: p.Nome,
+      Quantidade: p.Quantidade,
+      Medida: p.Medida,
+      'Movimentação': '',
+      Saldo: Number(String(p.mov).replace(',', '.')),
+    }));
+  if (rows.length === 0) {
+    alert('Nenhum item contado ainda.');
+    return;
+  }
   const ws = XLSX.utils.json_to_sheet(rows);
   ws['!cols'] = [
     { wch: 32 }, { wch: 8 }, { wch: 58 },
-    { wch: 12 }, { wch: 10 }, { wch: 14 }
+    { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 10 }
   ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Conferência');
   XLSX.writeFile(wb, `conferencia_${conference.name.replace(/\s+/g, '_')}.xlsx`);
+};
+
+// Campo de contagem direto na lista (estilo formulário): digita e sai do campo / Enter para salvar.
+const CountInput: React.FC<{ value: string; done: boolean; onSave: (v: string) => void }> = ({ value, done, onSave }) => {
+  const [val, setVal] = useState(done ? value : '');
+  useEffect(() => { setVal(done ? value : ''); }, [value, done]);
+  const commit = () => {
+    const current = done ? value : '';
+    if (val !== current) onSave(val);
+  };
+  return (
+    <input
+      type="number"
+      inputMode="decimal"
+      step="1"
+      value={val}
+      placeholder="—"
+      onClick={e => e.stopPropagation()}
+      onChange={e => setVal(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+      className={`w-20 text-center font-black text-sm py-2 rounded-lg border-2 outline-none focus:border-amber-500 ${done ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-slate-50 border-slate-200 text-slate-700'}`}
+    />
+  );
 };
 
 const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
@@ -156,31 +191,54 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
     }
   };
 
-  const saveCount = async () => {
-    if (!selectedConference || !selectedProduct || countValue === '') return;
-    
-    const newProducts = [...selectedConference.products];
-    newProducts[selectedProductIndex] = {
-      ...selectedProduct,
-      mov: countValue,
-      done: true
-    };
-
+  // Salva (ou limpa, se value vier vazio) a contagem de um produto. Lê sempre a versão mais
+  // recente da conferência para reduzir sobrescrita quando duas pessoas contam ao mesmo tempo.
+  const saveProductCount = async (code: string, name: string, value: string): Promise<boolean> => {
+    if (!selectedConference) return false;
+    const latest = conferences.find(c => c.id === selectedConference.id) || selectedConference;
+    const newProducts = latest.products.map(p =>
+      p['Código'] === code && p.Nome === name
+        ? { ...p, mov: value, done: value !== '' }
+        : p
+    );
     const doneItems = newProducts.filter(p => p.done).length;
     const status = doneItems === newProducts.length ? 'done' : 'pending';
-
     try {
       await updateDoc(doc(db, 'stock_conferences', selectedConference.id), {
         products: newProducts,
         doneItems,
         status
       });
-      setScreen('LIST');
-      setCountValue('');
-      setSelectedProduct(null);
+      return true;
     } catch (err) {
       console.error(err);
       alert('Erro ao salvar contagem.');
+      return false;
+    }
+  };
+
+  // GATILHO: contagem enviada => fica "Aguardando ajuste" (gerente/Claude lançam o saldo no Menu).
+  const sendForAdjust = async (conf: StockConference) => {
+    if (conf.doneItems === 0) { alert('Conte pelo menos um item antes de enviar.'); return; }
+    if (!confirm(`Enviar ${conf.doneItems} item(ns) contado(s) para ajuste de estoque?`)) return;
+    try {
+      await updateDoc(doc(db, 'stock_conferences', conf.id), { adjustStatus: 'AGUARDANDO_AJUSTE', sentAt: Date.now(), sentBy: currentUser.name });
+    } catch (err) { console.error(err); alert('Erro ao enviar para ajuste.'); }
+  };
+
+  const markAdjusted = async (conf: StockConference) => {
+    try {
+      await updateDoc(doc(db, 'stock_conferences', conf.id), { adjustStatus: 'AJUSTADA', adjustedAt: Date.now() });
+    } catch (err) { console.error(err); alert('Erro ao atualizar.'); }
+  };
+
+  const saveCount = async () => {
+    if (!selectedConference || !selectedProduct || countValue === '') return;
+    const ok = await saveProductCount(selectedProduct['Código'], selectedProduct.Nome, countValue);
+    if (ok) {
+      setScreen('LIST');
+      setCountValue('');
+      setSelectedProduct(null);
     }
   };
 
@@ -249,6 +307,11 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
                       {conf.status === 'done' ? 'Concluída' : 'Pendente'}
                     </span>
                   </div>
+                  {conf.adjustStatus && (
+                    <p className={`mb-2 text-[10px] font-black uppercase ${conf.adjustStatus === 'AJUSTADA' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {conf.adjustStatus === 'AJUSTADA' ? '✓ Estoque ajustado' : `● Aguardando ajuste (enviada por ${conf.sentBy || '—'})`}
+                    </p>
+                  )}
                   
                   <p className="text-xs text-slate-500 mb-4">
                     Criada em {new Date(conf.createdAt).toLocaleDateString('pt-BR')}
@@ -277,7 +340,7 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
                     >
                       Abrir
                     </button>
-                    {canManage && conf.status === 'done' && (
+                    {canManage && conf.doneItems > 0 && (
                       <button 
                         onClick={() => exportExcel(conf)}
                         className="p-2 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 rounded-xl transition-colors"
@@ -301,6 +364,7 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
             })}
           </div>
         )}
+        <AvisosConferir currentUser={currentUser} canManage={canManage} />
       </div>
     );
   }
@@ -439,7 +503,15 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
                 </p>
               </div>
             </div>
-            {canManage && selectedConference.status === 'done' && (
+            {selectedConference.doneItems > 0 && selectedConference.adjustStatus !== 'AGUARDANDO_AJUSTE' && (
+              <button onClick={() => sendForAdjust(selectedConference)} className="bg-amber-600 text-white px-3 py-2 rounded-xl text-xs font-black uppercase hover:bg-amber-700">
+                {selectedConference.adjustStatus === 'AJUSTADA' ? 'Reenviar' : 'Enviar p/ ajuste'}
+              </button>
+            )}
+            {canManage && selectedConference.adjustStatus === 'AGUARDANDO_AJUSTE' && (
+              <button onClick={() => markAdjusted(selectedConference)} className="bg-emerald-600 text-white px-3 py-2 rounded-xl text-xs font-black uppercase hover:bg-emerald-700">Marcar ajustada</button>
+            )}
+            {canManage && selectedConference.doneItems > 0 && (
               <button 
                 onClick={() => exportExcel(selectedConference)}
                 className="bg-emerald-100 text-emerald-700 p-2 rounded-xl hover:bg-emerald-200 transition-colors"
@@ -511,37 +583,33 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
                 {isExpanded && (
                   <div className="divide-y divide-slate-100">
                     {prods.map((p: any) => (
-                      <div 
-                        key={p['Código']} 
-                        onClick={() => {
-                          setSelectedProduct(p);
-                          setSelectedProductIndex(p._originalIndex);
-                          setCountValue(p.done ? p.mov : '');
-                          setScreen('COUNT');
-                        }}
-                        className={`p-4 flex items-center gap-3 cursor-pointer transition-colors ${p.done ? 'bg-emerald-50/30 hover:bg-emerald-50/60' : 'hover:bg-slate-50'}`}
+                      <div
+                        key={p['Código']}
+                        className={`p-4 flex items-center gap-3 transition-colors ${p.done ? 'bg-emerald-50/30 hover:bg-emerald-50/60' : 'hover:bg-slate-50'}`}
                       >
                         <div className="shrink-0">
                           {p.done ? <CheckCircle2 size={24} className="text-emerald-500" /> : <Circle size={24} className="text-slate-300" />}
                         </div>
-                        <div className="flex-1 min-w-0">
+                        <div
+                          className="flex-1 min-w-0 cursor-pointer"
+                          onClick={() => {
+                            setSelectedProduct(p);
+                            setSelectedProductIndex(p._originalIndex);
+                            setCountValue(p.done ? p.mov : '');
+                            setScreen('COUNT');
+                          }}
+                        >
                           <h5 className={`font-bold text-sm truncate ${p.done ? 'text-slate-800' : 'text-slate-700'}`}>{p.Nome}</h5>
                           <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider mt-0.5">
                             <span className="text-slate-400 font-mono">{p['Código']}</span>
-                            <span className="text-slate-300">•</span>
-                            <span className="text-slate-500">Sis: {p.Quantidade} {p.Medida}</span>
                           </div>
                         </div>
                         <div className="shrink-0 text-right">
-                          {p.done ? (
-                            <div className="bg-emerald-100 text-emerald-800 px-3 py-1 rounded-lg font-black text-sm">
-                              {p.mov}
-                            </div>
-                          ) : (
-                            <span className="text-amber-600 text-[10px] font-black uppercase flex items-center gap-1">
-                              Tocar <ChevronRight size={12} />
-                            </span>
-                          )}
+                          <CountInput
+                            value={p.mov}
+                            done={p.done}
+                            onSave={(v) => saveProductCount(p['Código'], p.Nome, v)}
+                          />
                         </div>
                       </div>
                     ))}
@@ -561,9 +629,6 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
   }
 
   if (screen === 'COUNT' && selectedProduct) {
-    const sysQty = parseFloat(selectedProduct.Quantidade.replace(',', '.')) || 0;
-    const countNum = parseFloat(countValue.replace(',', '.')) || 0;
-    const diff = countValue !== '' ? countNum - sysQty : 0;
 
     return (
       <div className="max-w-md mx-auto space-y-4 animate-in slide-in-from-right-4">
@@ -582,7 +647,6 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
             <h4 className="text-lg font-bold text-slate-800 mt-2 leading-tight">{selectedProduct.Nome}</h4>
             <div className="flex items-center gap-4 mt-2 text-sm">
               <span className="text-slate-500 font-mono bg-slate-100 px-2 py-0.5 rounded">{selectedProduct['Código']}</span>
-              <span className="text-slate-500">Sistema: <strong className="text-slate-700">{selectedProduct.Quantidade} {selectedProduct.Medida}</strong></span>
             </div>
           </div>
 
@@ -598,11 +662,6 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
                 placeholder="0"
                 autoFocus
               />
-              {countValue !== '' && (
-                <div className={`text-center mt-2 text-sm font-bold ${diff >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                  Diferença: {diff > 0 ? '+' : ''}{diff.toFixed(2).replace('.', ',')}
-                </div>
-              )}
             </div>
 
             <div className="grid grid-cols-4 gap-2">

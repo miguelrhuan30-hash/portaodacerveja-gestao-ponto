@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Beer, Eye, EyeOff, LogIn } from 'lucide-react';
 import {
   signInWithEmailAndPassword,
-  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
   signOut
 } from 'firebase/auth';
 import { auth, db } from '../firebase';
-import { collection, query, where, getDocs, addDoc, updateDoc, doc } from 'firebase/firestore';
+import { collection, query, where, getDocs, addDoc, updateDoc, setDoc, doc } from 'firebase/firestore';
 
 const googleProvider = new GoogleAuthProvider();
 
@@ -38,11 +39,35 @@ const LoginView: React.FC = () => {
     }
   };
 
-  const handleGoogleLogin = async () => {
+  // Login com Google por REDIRECIONAMENTO (popups falham em muitos celulares).
+  const handleGoogleLogin = async (allowSignup = false) => {
     setIsLoading(true);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const firebaseUser = result.user;
+      sessionStorage.setItem('pdc_google_signup', allowSignup ? '1' : '0');
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err: any) {
+      sessionStorage.removeItem('pdc_google_signup');
+      alert('Erro ao iniciar login com Google: ' + (err?.code || err?.message || 'desconhecido'));
+      setIsLoading(false);
+    }
+  };
+
+  // Ao voltar do Google, processa o resultado
+  useEffect(() => {
+    getRedirectResult(auth).then(async (result) => {
+      if (!result) return;
+      const allowSignup = sessionStorage.getItem('pdc_google_signup') === '1';
+      await processGoogleUser(result.user, allowSignup);
+    }).catch((err: any) => {
+      sessionStorage.removeItem('pdc_google_signup');
+      alert('Erro no login com Google: ' + (err?.code || err?.message || 'desconhecido'));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const processGoogleUser = async (firebaseUser: any, allowSignup: boolean) => {
+    setIsLoading(true);
+    try {
 
       const usersRef = collection(db, 'users');
       const [snapUid, snapEmail] = await Promise.all([
@@ -64,6 +89,36 @@ const LoginView: React.FC = () => {
         return;
       }
 
+      // Já cadastrado, mas aguardando aprovação do dono
+      if (userDoc && userDoc.data().pending) {
+        await signOut(auth);
+        alert('Seu pedido de acesso já foi enviado e está aguardando aprovação do gestor.');
+        return;
+      }
+
+      // CRIAR CONTA COM GOOGLE: registra o pedido (inativo) para o dono aprovar na tela Equipe
+      if (allowSignup && !userDoc) {
+        await setDoc(doc(db, 'users', firebaseUser.uid), {
+          id: firebaseUser.uid,
+          firebaseUid: firebaseUser.uid,
+          name: firebaseUser.displayName || (firebaseUser.email || 'Novo usuário'),
+          email: (firebaseUser.email || '').toLowerCase(),
+          role: 'EMPLOYEE',
+          active: false,
+          pending: true,
+          points: 0,
+          permissions: {
+            canManageTasks: false, canRecordAttendance: true, canViewReports: false, canManageUsers: false,
+            canManageShortages: false, canManageCash: false, canViewConferencia: false, canManageConferencia: false,
+            canViewCompras: false, canManageCompras: false
+          },
+          requestedAt: Date.now()
+        });
+        await signOut(auth);
+        alert('Conta criada! Seu pedido de acesso foi enviado. Assim que o gestor aprovar, entre com o Google.');
+        return;
+      }
+
       // Usuário não cadastrado: bloquear + notificar MASTER
       await signOut(auth);
       await addDoc(collection(db, 'access_attempts'), {
@@ -82,10 +137,9 @@ const LoginView: React.FC = () => {
       );
 
     } catch (err: any) {
-      if (err.code !== 'auth/popup-closed-by-user') {
-        alert('Erro ao entrar com Google. Tente novamente.');
-      }
+      alert('Erro ao entrar com Google: ' + (err?.code || err?.message || 'desconhecido'));
     } finally {
+      sessionStorage.removeItem('pdc_google_signup');
       setIsLoading(false);
     }
   };
@@ -108,7 +162,7 @@ const LoginView: React.FC = () => {
               onChange={e => setEmail(e.target.value)}
               placeholder="seu@email.com"
               required
-              className="w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm"
+              className="login-input w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm"
             />
           </div>
 
@@ -121,7 +175,7 @@ const LoginView: React.FC = () => {
                 onChange={e => setPassword(e.target.value)}
                 placeholder="••••••••"
                 required
-                className="w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm pr-12"
+                className="login-input w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm pr-12"
               />
               <button
                 type="button"
@@ -153,7 +207,7 @@ const LoginView: React.FC = () => {
 
           <button
             type="button"
-            onClick={handleGoogleLogin}
+            onClick={() => handleGoogleLogin(false)}
             disabled={isLoading}
             className="w-full flex items-center justify-center gap-3 px-4 py-3 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-2xl font-bold text-sm transition-all"
           >
@@ -164,6 +218,15 @@ const LoginView: React.FC = () => {
               <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.18 1.48-4.97 2.31-8.16 2.31-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
             </svg>
             Entrar com Google
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleGoogleLogin(true)}
+            disabled={isLoading}
+            className="w-full px-4 py-3 border border-amber-600/60 hover:bg-amber-900/40 disabled:opacity-50 text-amber-200 rounded-2xl font-bold text-sm transition-all"
+          >
+            Criar conta com Google
           </button>
         </form>
 
