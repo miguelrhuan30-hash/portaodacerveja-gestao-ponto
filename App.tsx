@@ -16,7 +16,6 @@ import ScheduleManager from './components/ScheduleManager';
 import CashRegister from './components/CashRegister';
 import FinancialReports from './components/FinancialReports';
 import Conferencia from './components/Conferencia';
-import Compras from './components/Compras';
 import Notas from './components/Notas';
 import LoginView from './components/LoginView';
 import Dashboard from './components/Dashboard';
@@ -228,10 +227,11 @@ const App: React.FC = () => {
         if (userDoc && userDoc.active) {
           setCurrentUser(userDoc);
           setIsLoggedIn(true);
-          setActiveTab(userDoc.permissions.canManageTasks ? AppTab.BOARD : (userDoc.permissions.canViewCompras ? AppTab.COMPRAS : AppTab.ATTENDANCE));
+          setActiveTab(userDoc.permissions.canManageTasks ? AppTab.BOARD : (userDoc.permissions.canViewCompras ? AppTab.SHORTAGE : AppTab.ATTENDANCE));
         } else {
           // Durante o "Criar conta com Google" o LoginView ainda vai gravar o pedido de acesso: não desloga antes.
           if (sessionStorage.getItem('pdc_google_signup') === '1') { setIsInitializing(false); return; }
+          try { sessionStorage.setItem('pdc_login_msg', userDoc ? 'Conta ' + firebaseUser.email + ' encontrada, mas inativa/pendente.' : 'Conta ' + firebaseUser.email + ' não está cadastrada no sistema.'); } catch {}
           await signOut(auth);
           setCurrentUser(null);
           setIsLoggedIn(false);
@@ -511,9 +511,8 @@ const App: React.FC = () => {
                   <TrendingUp size={22}/> <span>Dashboard</span>
                 </button>
               )}
-              <button onClick={() => { setActiveTab(AppTab.SHORTAGE); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.SHORTAGE ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><PackageSearch size={22} /> <span>Estoque</span></button>
+              <button onClick={() => { setActiveTab(AppTab.SHORTAGE); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.SHORTAGE ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><PackageSearch size={22} /> <span>Estoque e Compras</span></button>
               {(currentUser.permissions.canViewConferencia || currentUser.permissions.canManageConferencia || currentUser.role === 'ADMIN' || currentUser.role === 'MASTER') && <button onClick={() => { setActiveTab(AppTab.CONFERENCIA); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.CONFERENCIA ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><ClipboardList size={22} /> <span>Conferência</span></button>}
-              {(currentUser.permissions.canViewCompras || currentUser.permissions.canManageCompras || currentUser.role === 'ADMIN' || currentUser.role === 'MASTER') && <button onClick={() => { setActiveTab(AppTab.COMPRAS); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.COMPRAS ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><ShoppingCart size={22} /> <span>Compras</span></button>}
               {(currentUser.permissions.canViewCompras || currentUser.permissions.canManageCompras || currentUser.role === 'ADMIN' || currentUser.role === 'MASTER') && <button onClick={() => { setActiveTab(AppTab.NOTAS); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.NOTAS ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><Receipt size={22} /> <span>Notas</span></button>}
               {currentUser.permissions.canManageCash && <button onClick={() => { setActiveTab(AppTab.CASH); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.CASH ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><DollarSign size={22} /> <span>Caixa</span></button>}
               {currentUser.permissions.canRecordAttendance && <button onClick={() => { setActiveTab(AppTab.ATTENDANCE); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.ATTENDANCE ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><Clock size={22} /> <span>Ponto</span></button>}
@@ -580,7 +579,6 @@ const App: React.FC = () => {
             {activeTab === AppTab.CASH && <CashRegister currentUser={currentUser} />}
             {activeTab === AppTab.FINANCIAL && <FinancialReports users={users} />}
             {activeTab === AppTab.CONFERENCIA && <Conferencia currentUser={currentUser} />}
-            {activeTab === AppTab.COMPRAS && <Compras currentUser={currentUser} />}
             {activeTab === AppTab.NOTAS && <Notas currentUser={currentUser} />}
             {activeTab === AppTab.ATTENDANCE && <div className="max-w-4xl mx-auto space-y-8"><TimeClock currentUser={currentUser} locations={locations} lastEntry={userLastEntry} onPunch={(e) => addDoc(collection(db, 'pontos'), e)} onGoToProfile={() => setActiveTab(AppTab.PROFILE)} onRequestCashOpen={() => setActiveTab(AppTab.CASH)} /><div className="bg-white rounded-[2rem] border overflow-hidden shadow-sm"><div className="p-6 border-b font-bold text-slate-800 flex items-center gap-2"><Clock size={18} className="text-amber-500" /> Registros de Ponto</div><AttendanceLog logs={attendance.filter(l => l.employeeId === currentUser.id)} /></div></div>}
             {activeTab === AppTab.REPORTS && <AttendanceReports logs={attendance} users={users} tasks={tasks} locations={locations} onSaveLocation={handleSaveLocation} onDeleteLocation={handleDeleteLocation} onDeleteAttendance={handleDeleteAttendance} versionInfo={versionData} currentUser={currentUser} />}

@@ -15,7 +15,7 @@ app.use(helmet({
   crossOriginResourcePolicy: false,
 }));
 
-app.use(express.json({ limit: '3mb' }));
+app.use(express.json({ limit: '14mb' }));
 
 // ── Rate limiting simples (sem dependência extra) ─────────────────
 const requestCounts = new Map();
@@ -104,6 +104,9 @@ app.all(['/__/auth/*', '/__/firebase/*'], async (req, res) => {
     res.status(502).send('Erro no proxy de login');
   }
 });
+
+// ── Cotação com IA (lê tabelas de preço dos fornecedores) ─────────
+require('./cotacao')(app, rateLimit);
 
 // ── Arquivos estáticos (pasta dist compilada pelo Vite) ───────────
 const distPath = path.join(__dirname, 'dist');

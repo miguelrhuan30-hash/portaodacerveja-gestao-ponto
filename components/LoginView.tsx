@@ -17,6 +17,7 @@ const LoginView: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [diag, setDiag] = useState<string>(() => { try { const m = sessionStorage.getItem('pdc_login_msg') || ''; sessionStorage.removeItem('pdc_login_msg'); return m; } catch { return ''; } });
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,6 +45,7 @@ const LoginView: React.FC = () => {
     setIsLoading(true);
     try {
       sessionStorage.setItem('pdc_google_signup', allowSignup ? '1' : '0');
+      sessionStorage.setItem('pdc_google_started', '1');
       await signInWithRedirect(auth, googleProvider);
     } catch (err: any) {
       sessionStorage.removeItem('pdc_google_signup');
@@ -55,11 +57,14 @@ const LoginView: React.FC = () => {
   // Ao voltar do Google, processa o resultado
   useEffect(() => {
     getRedirectResult(auth).then(async (result) => {
-      if (!result) return;
+      if (!result) { try { if (sessionStorage.getItem('pdc_google_started') === '1') { sessionStorage.removeItem('pdc_google_started'); setDiag('Voltou do Google sem concluir o login (resultado vazio). Abra o endereço direto no Chrome e tente de novo.'); } } catch {} return; }
+      try { sessionStorage.removeItem('pdc_google_started'); } catch {}
+      setDiag('Conta Google: ' + (result.user.email || '?') + ' — verificando cadastro...');
       const allowSignup = sessionStorage.getItem('pdc_google_signup') === '1';
       await processGoogleUser(result.user, allowSignup);
     }).catch((err: any) => {
       sessionStorage.removeItem('pdc_google_signup');
+      setDiag('Erro no login com Google: ' + (err?.code || err?.message || 'desconhecido'));
       alert('Erro no login com Google: ' + (err?.code || err?.message || 'desconhecido'));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -153,6 +158,8 @@ const LoginView: React.FC = () => {
           <p className="text-amber-400/70 text-sm">Sistema de Gestão</p>
         </div>
 
+        {diag && <div className="bg-amber-100 text-amber-900 text-xs font-bold rounded-2xl p-3 text-center">{diag}</div>}
+
         <form onSubmit={handleEmailLogin} className="bg-amber-900/40 rounded-3xl p-6 space-y-4 border border-amber-800/40">
           <div className="space-y-1">
             <label className="text-xs font-bold text-amber-300 uppercase tracking-wider">Email</label>
@@ -231,7 +238,7 @@ const LoginView: React.FC = () => {
         </form>
 
         <p className="text-center text-amber-800/60 text-xs">
-          Portão da Cerveja © 2026
+          Portão da Cerveja © 2026 · build 24
         </p>
       </div>
     </div>

@@ -1,7 +1,8 @@
 
-import React, { useState } from 'react';
-import { PackageSearch, Plus, Clock, CheckCircle2, ShoppingCart, AlertTriangle, X, Tag, Trash2, Settings, List, Archive, Check } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { PackageSearch, Plus, Clock, CheckCircle2, ShoppingCart, AlertTriangle, X, Tag, Trash2, Settings, List, Archive, Check, UploadCloud, Copy, Pencil, Truck, Sparkles } from 'lucide-react';
 import { ProductShortage, ShortageUrgency, ShortageStatus, SystemUser } from '../types';
+import Cotacao from './Cotacao';
 
 interface ProductShortageProps {
   shortages: ProductShortage[];
@@ -13,6 +14,39 @@ interface ProductShortageProps {
   onUpdateCategories: (categories: string[]) => void;
 }
 
+const supplierOf = (s: { orderSupplier?: string; lastSupplier?: string; suggestedSupplier?: string }) => s.orderSupplier || s.lastSupplier || s.suggestedSupplier || 'Sem fornecedor';
+const FORNECEDORES_BASE = ['MB Atacado', 'I44 Distribuidora', 'Bertin Bebidas', 'Gelo&Gelo', 'Heineken (HNK)', 'Coca-Cola', 'AmBev', 'Roldão', 'Zé Delivery'];
+
+const numBR = (v: any) => { const n = Number(String(v ?? '').replace(',', '.')); return isFinite(n) ? n : 0; };
+const money = (n?: number) => (n === undefined || n === null) ? '' : `R$ ${Number(n).toFixed(2).replace('.', ',')}`;
+const fmtDate = (d?: string) => d ? d.split('-').reverse().join('/') : '';
+
+// CSV da lista de compras sugerida (colunas: prioridade;produto;codigo;quantidade;ultimo_fornecedor;ultimo_valor;ultima_data;observacao)
+const parseListaCompras = (text: string) => {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2) return [] as any[];
+  const head = lines[0].split(';').map(h => h.trim().toLowerCase());
+  const col = (names: string[]) => head.findIndex(h => names.includes(h));
+  const iPri = col(['prioridade']), iNome = col(['produto', 'nome']), iCod = col(['codigo', 'código']);
+  const iQtd = col(['quantidade', 'pedir', 'alvo_ate_sexta_17h', 'alvo']);
+  const iUF = col(['ultimo_fornecedor', 'fornecedor_hoje', 'fornecedor']);
+  const iUV = col(['ultimo_valor', 'custo_un', 'custo']), iUD = col(['ultima_data']);
+  const iObs = col(['observacao', 'obs']);
+  if (iNome < 0) return [];
+  return lines.slice(1).map(l => {
+    const c = l.split(';').map(x => x.trim().replace(/^"|"$/g, ''));
+    return {
+      name: c[iNome], code: iCod >= 0 ? c[iCod] : '',
+      priority: iPri >= 0 ? (parseInt(c[iPri], 10) || 2) : 2,
+      qty: iQtd >= 0 ? numBR(c[iQtd]) : 0,
+      supplier: iUF >= 0 ? c[iUF] : '',
+      cost: (iUV >= 0 && c[iUV] !== '') ? numBR(c[iUV]) : undefined,
+      date: iUD >= 0 ? c[iUD] : '',
+      obs: iObs >= 0 ? c[iObs] : ''
+    };
+  }).filter(x => x.name);
+};
+
 const ProductShortageComponent: React.FC<ProductShortageProps> = ({ 
   shortages, 
   currentUser, 
@@ -22,11 +56,18 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
   onDeleteShortage,
   onUpdateCategories
 }) => {
-  const [activeView, setActiveView] = useState<'ACTIVE' | 'ARCHIVED'>('ACTIVE');
+  const [activeView, setActiveView] = useState<'ACTIVE' | 'ARCHIVED' | 'COTACAO'>('ACTIVE');
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [filterStatus, setFilterStatus] = useState<ShortageStatus | 'ALL'>('ALL');
   const [newCategory, setNewCategory] = useState('');
+  const [supplierFilter, setSupplierFilter] = useState('');
+  const [editingId, setEditingId] = useState('');
+  const [edit, setEdit] = useState({ quantity: '', lastSupplier: '', lastCost: '' });
+  const [copied, setCopied] = useState(false);
+  const [copiedFull, setCopiedFull] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const canManage = !!currentUser.permissions.canManageShortages || currentUser.role === 'MASTER' || currentUser.role === 'ADMIN';
   const [newShortage, setNewShortage] = useState({
     productName: '',
     category: categories[0] || 'Insumos',
@@ -52,7 +93,73 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
     // Sub-filtro dos botões (pílulas)
     if (filterStatus === 'ALL') return true;
     return s.status === filterStatus;
-  });
+  }).filter(s => !supplierFilter || supplierOf(s) === supplierFilter);
+
+  const isOpen = (s: ProductShortage) => !(s.status === 'COMPRADO' || s.status === 'RECEBIDO' || s.archived);
+  const suppliers = Array.from(new Set(shortages.filter(isOpen).map(s => supplierOf(s)))).sort();
+
+  const copiarPedido = () => {
+    const txt = `Pedido${supplierFilter ? ' - ' + supplierFilter : ''}:\n` + filteredShortages.map(s => `${s.quantity || '?'} - ${s.productName}`).join('\n');
+    navigator.clipboard?.writeText(txt).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
+  };
+
+  // Lista COMPLETA (todos os itens abertos, agrupados por fornecedor) formatada para WhatsApp
+  const copiarListaCompleta = () => {
+    const abertos = shortages.filter(isOpen);
+    if (abertos.length === 0) { alert('A lista de compras está vazia.'); return; }
+    const titulo = abertos.find(s => s.listTitle)?.listTitle;
+    const ordem: Record<string, number> = { ALTA: 0, MEDIA: 1, BAIXA: 2 };
+    const grupos: Record<string, ProductShortage[]> = {};
+    abertos.forEach(s => { const k = supplierOf(s); (grupos[k] = grupos[k] || []).push(s); });
+    const linhas: string[] = [`*LISTA DE COMPRAS${titulo ? ' - ' + titulo : ''}*`, new Date().toLocaleDateString('pt-BR'), ''];
+    Object.keys(grupos).sort((a, b) => a === 'Sem fornecedor' ? 1 : b === 'Sem fornecedor' ? -1 : a.localeCompare(b)).forEach(f => {
+      linhas.push(`*${f}*`);
+      grupos[f].sort((a, b) => ordem[a.urgency] - ordem[b.urgency]).forEach(s => {
+        linhas.push(`${s.quantity || '?'} - ${s.productName}`);
+      });
+      linhas.push('');
+    });
+    const texto = linhas.join('\n');
+    const ok = () => { setCopiedFull(true); setTimeout(() => setCopiedFull(false), 2500); };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(texto).then(ok).catch(() => prompt('Copie a lista:', texto));
+    else prompt('Copie a lista:', texto);
+  };
+
+  const importarLista = async (file: File) => {
+    const items = parseListaCompras(await file.text());
+    if (items.length === 0) { alert('Não encontrei itens no arquivo. Precisa ter a coluna "produto".'); return; }
+    const title = prompt('Nome desta lista (ex.: Semana 16 a 22/11):', '') || '';
+    const abertos = new Set(shortages.filter(isOpen).map(s => s.productName.trim().toLowerCase()));
+    let criados = 0, pulados = 0;
+    for (const it of items) {
+      if (abertos.has(it.name.trim().toLowerCase())) { pulados++; continue; }
+      onAddShortage({
+        id: Math.random().toString(36).substr(2, 9),
+        productName: it.name, category: 'Lista de compras',
+        quantity: it.qty ? `${it.qty} un` : '',
+        urgency: it.priority <= 1 ? 'ALTA' : it.priority === 2 ? 'MEDIA' : 'BAIXA',
+        status: 'PENDENTE', requestedBy: currentUser.name, requestedAt: Date.now(), archived: false,
+        origin: 'SUGESTAO',
+        ...(it.code ? { code: it.code } : {}), ...(title ? { listTitle: title } : {}),
+        ...(it.supplier ? { lastSupplier: it.supplier } : {}),
+        ...(it.cost !== undefined ? { lastCost: it.cost } : {}),
+        ...(it.date ? { lastDate: it.date } : {}),
+        ...(it.obs ? { notes: it.obs } : {})
+      } as ProductShortage);
+      criados++;
+    }
+    alert(`${criados} item(ns) adicionados à lista de compras${pulados ? ` (${pulados} já estavam na lista e foram ignorados)` : ''}.`);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const startEdit = (s: ProductShortage) => {
+    setEditingId(s.id);
+    setEdit({ quantity: s.quantity || '', lastSupplier: s.lastSupplier || '', lastCost: s.lastCost !== undefined ? String(s.lastCost).replace('.', ',') : '' });
+  };
+  const saveEdit = (id: string) => {
+    onUpdateShortage(id, { quantity: edit.quantity, lastSupplier: edit.lastSupplier.trim(), ...(edit.lastCost !== '' ? { lastCost: numBR(edit.lastCost) } : {}) });
+    setEditingId('');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,6 +230,9 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
              <button onClick={() => { setActiveView('ARCHIVED'); setFilterStatus('ALL'); }} className={`flex-1 sm:flex-none px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all flex items-center justify-center gap-2 ${activeView === 'ARCHIVED' ? 'bg-white text-slate-800 shadow-md' : 'text-slate-500'}`}>
                 <Archive size={16}/> Histórico
              </button>
+             <button onClick={() => { setActiveView('COTACAO'); setFilterStatus('ALL'); }} className={`flex-1 sm:flex-none px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all flex items-center justify-center gap-2 ${activeView === 'COTACAO' ? 'bg-white text-amber-600 shadow-md' : 'text-slate-500'}`}>
+                <Sparkles size={16}/> Cotação
+             </button>
           </div>
 
           {/* Filtros Contextuais (só aparecem na aba Histórico para não poluir) */}
@@ -151,6 +261,14 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
                   <Settings size={20} />
                 </button>
             )}
+            {canManage && (
+              <>
+                <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={e => e.target.files?.[0] && importarLista(e.target.files[0])} />
+                <button onClick={() => fileRef.current?.click()} className="bg-slate-800 text-white px-4 py-2.5 rounded-xl flex items-center justify-center gap-2 font-bold shadow-lg transition-all active:scale-95" title="Importar lista de compras sugerida (CSV)">
+                  <UploadCloud size={20} />
+                </button>
+              </>
+            )}
             <button 
               onClick={() => setShowAddModal(true)}
               className="flex-1 md:flex-none bg-amber-600 hover:bg-amber-700 text-white px-6 py-2.5 rounded-xl flex items-center justify-center gap-2 font-bold shadow-lg shadow-amber-900/10 transition-all active:scale-95"
@@ -160,6 +278,25 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
             </button>
         </div>
       </div>
+
+      {activeView === 'COTACAO' && <Cotacao currentUser={currentUser} shortages={shortages} onUpdateShortage={onUpdateShortage} />}
+
+      {activeView !== 'COTACAO' && (<>
+      {activeView === 'ACTIVE' && shortages.some(isOpen) && (
+        <button onClick={copiarListaCompleta} className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all">
+          <Copy size={18} /> {copiedFull ? 'Lista copiada! Cole no WhatsApp' : 'Copiar lista de compras completa'}
+        </button>
+      )}
+
+      {activeView === 'ACTIVE' && suppliers.length > 1 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button onClick={() => setSupplierFilter('')} className={`px-3 py-1.5 rounded-full text-[11px] font-black whitespace-nowrap border ${supplierFilter === '' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-500 border-slate-200'}`}>Todos</button>
+          {suppliers.map(f => (
+            <button key={f} onClick={() => setSupplierFilter(f)} className={`px-3 py-1.5 rounded-full text-[11px] font-black whitespace-nowrap border ${supplierFilter === f ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-500 border-slate-200'}`}>{f}</button>
+          ))}
+          <button onClick={copiarPedido} className="ml-auto shrink-0 px-3 py-1.5 rounded-full text-[11px] font-black bg-emerald-50 border border-emerald-300 text-emerald-700 flex items-center gap-1"><Copy size={12} /> {copied ? 'Copiado!' : 'Copiar pedido'}</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filteredShortages.map(shortage => {
@@ -191,8 +328,8 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
 
                 <div>
                   <h4 className="text-xl font-black text-slate-800 group-hover:text-amber-700 transition-colors leading-tight">{shortage.productName}</h4>
-                  <p className="text-slate-400 text-xs font-bold uppercase tracking-widest flex items-center gap-1 mt-1">
-                    <Tag size={12} /> {shortage.category} • {shortage.quantity}
+                  <p className="text-slate-400 text-xs font-bold uppercase tracking-widest flex items-center gap-1 mt-1 flex-wrap">
+                    <Tag size={12} /> {shortage.category}{shortage.code ? ` • cód. ${shortage.code}` : ''}{shortage.listTitle ? ` • ${shortage.listTitle}` : ''}
                   </p>
                 </div>
 
@@ -200,12 +337,49 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
                   <p className="text-sm text-slate-600 italic bg-slate-50 p-3 rounded-xl">"{shortage.notes}"</p>
                 )}
 
+                {/* Ajuda para a compra: quanto, onde e por quanto compramos da última vez */}
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-1.5">
+                  {editingId === shortage.id ? (
+                    <div className="space-y-2">
+                      <input value={edit.quantity} onChange={e => setEdit({ ...edit, quantity: e.target.value })} placeholder="Quantidade a comprar" className="w-full p-2 rounded-lg border text-sm font-bold" />
+                      <input value={edit.lastSupplier} onChange={e => setEdit({ ...edit, lastSupplier: e.target.value })} placeholder="Último fornecedor" className="w-full p-2 rounded-lg border text-sm" />
+                      <input value={edit.lastCost} onChange={e => setEdit({ ...edit, lastCost: e.target.value })} inputMode="decimal" placeholder="Último valor pago (un)" className="w-full p-2 rounded-lg border text-sm" />
+                      <div className="flex gap-2">
+                        <button onClick={() => saveEdit(shortage.id)} className="flex-1 py-2 bg-emerald-600 text-white rounded-lg text-xs font-black uppercase">Salvar</button>
+                        <button onClick={() => setEditingId('')} className="px-3 py-2 bg-white border rounded-lg text-xs font-bold text-slate-500">Cancelar</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] font-black uppercase text-amber-700">Comprar: <span className="text-slate-800 text-sm">{shortage.quantity || '—'}</span></p>
+                        {canManage && <button onClick={() => startEdit(shortage)} className="text-slate-400 hover:text-amber-700" title="Editar"><Pencil size={14} /></button>}
+                      </div>
+                      <p className="text-xs text-slate-700 flex items-center gap-1.5"><Truck size={12} className="text-slate-400" /> Último fornecedor: <b>{shortage.lastSupplier || 'não informado'}</b>{!shortage.lastSupplier && shortage.suggestedSupplier ? <span className="text-slate-500"> · sugestão: <b>{shortage.suggestedSupplier}</b></span> : null}</p>
+                      {canManage && (
+                        <label className="flex items-center gap-2 text-xs text-slate-700 pt-1">
+                          <span className="font-black uppercase text-[10px] text-amber-700">Pedir em:</span>
+                          <select value={supplierOf(shortage)} onChange={e => {
+                            let v = e.target.value;
+                            if (v === '__outro') { v = (prompt('Nome do fornecedor:') || '').trim(); if (!v) return; }
+                            onUpdateShortage(shortage.id, { orderSupplier: v });
+                          }} className="flex-1 p-1.5 rounded-lg border bg-white text-xs font-bold">
+                            {Array.from(new Set([supplierOf(shortage), ...FORNECEDORES_BASE, ...suppliers])).filter(x => x !== 'Sem fornecedor' || supplierOf(shortage) === 'Sem fornecedor').map(f => <option key={f} value={f}>{f}</option>)}
+                            <option value="__outro">Outro...</option>
+                          </select>
+                        </label>
+                      )}
+                      <p className="text-xs text-slate-700">Último valor pago: <b>{shortage.lastCost !== undefined ? money(shortage.lastCost) : 'não informado'}</b>{shortage.lastDate ? <span className="text-slate-400"> · {fmtDate(shortage.lastDate)}</span> : null}</p>
+                    </>
+                  )}
+                </div>
+
                 <div className="flex items-center gap-3 pt-4 border-t border-slate-50">
                   <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-[10px] font-black text-slate-400">
                     {shortage.requestedBy[0]}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-slate-700 truncate">{shortage.requestedBy}</p>
+                    <p className="text-xs font-bold text-slate-700 truncate">{shortage.requestedBy}{shortage.origin === 'SUGESTAO' ? ' (sugestão)' : ''}</p>
                     <p className="text-[10px] text-slate-400">{new Date(shortage.requestedAt).toLocaleDateString('pt-BR')}</p>
                   </div>
                 </div>
@@ -259,6 +433,8 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
           </div>
         )}
       </div>
+
+      </>)}
 
       {/* Modal Adicionar Demanda */}
       {showAddModal && (

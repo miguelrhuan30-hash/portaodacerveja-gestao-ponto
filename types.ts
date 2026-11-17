@@ -70,6 +70,15 @@ export interface ProductShortage {
   requestedAt: number;
   notes?: string;
   archived?: boolean;
+  // Lista de compras (sugestão do gestor ou aviso do operador)
+  origin?: 'OPERADOR' | 'SUGESTAO';
+  code?: string;
+  listTitle?: string;         // ex.: Semana 16 a 22/11
+  lastSupplier?: string;      // último fornecedor em que compramos
+  orderSupplier?: string;     // fornecedor escolhido para ESTE pedido (troca quando o atual está em falta)
+  suggestedSupplier?: string; // onde comprar (sugestão do gestor), quando não há histórico
+  lastCost?: number;          // último valor pago (por unidade)
+  lastDate?: string;          // data dessa compra
 }
 
 export interface AttendanceEntry {
@@ -223,7 +232,8 @@ export enum AppTab {
   FINANCIAL = 'financeiro',
   CONFERENCIA = 'conferencia',
   COMPRAS = 'compras',
-  NOTAS = 'notas'
+  NOTAS = 'notas',
+  COTACAO = 'cotacao'
 }
 
 export type PurchaseItemStatus = 'PENDENTE' | 'PEDIDO' | 'RECEBIDO';
@@ -261,6 +271,12 @@ export interface InvoiceNote {
   note?: string;
   photoUrls: string[];
   status: InvoiceNoteStatus;  // LANCADA = custo/estoque já lançado no Menu
+  // Pagamento: à vista nasce PAGO; a prazo fica EM ABERTO (com vencimento) até dar baixa
+  paymentType?: 'AVISTA' | 'PRAZO';
+  dueDate?: string;           // AAAA-MM-DD (a prazo)
+  paid?: boolean;
+  paidAt?: number;
+  paidBy?: string;
   createdAt: number;
   createdBy: string;
   processedAt?: number;

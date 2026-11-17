@@ -63,6 +63,10 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
+    match /price_quotes/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+
     match /access_attempts/{docId} {
       allow create: if true;
       allow read, write: if isAuthenticated();
