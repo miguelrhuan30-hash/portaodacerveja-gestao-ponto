@@ -4,6 +4,7 @@ import { collection, onSnapshot, addDoc, deleteDoc, doc, query, orderBy } from '
 import * as XLSX from 'xlsx';
 import { auth, db } from '../firebase';
 import { ProductShortage, SystemUser } from '../types';
+import { qtdCompra } from '../utils/embalagem';
 
 interface Props {
   currentUser: SystemUser;
@@ -38,7 +39,6 @@ interface Quote {
 const FORNECEDORES_BASE = ['MB Atacado', 'I44 Distribuidora', 'Bertin Bebidas', 'Gelo&Gelo', 'Heineken (HNK)', 'Coca-Cola', 'AmBev', 'Roldão', 'Zé Delivery'];
 const money = (n: number) => `R$ ${n.toFixed(2).replace('.', ',')}`;
 const supplierOf = (s: ProductShortage) => s.orderSupplier || s.lastSupplier || s.suggestedSupplier || 'Sem fornecedor';
-const qtyNum = (q?: string) => { const m = String(q || '').replace(',', '.').match(/[\d.]+/); return m ? parseFloat(m[0]) || 0 : 0; };
 const diasDesde = (ts: number) => Math.floor((Date.now() - ts) / 86400000);
 
 const compressImage = (file: File): Promise<string> => new Promise((resolve, reject) => {
@@ -165,7 +165,7 @@ const Cotacao: React.FC<Props> = ({ currentUser, shortages, onUpdateShortage }) 
       const atual = supplierOf(s);
       const ofAtual = ofertas.find(o => o.supplier === atual);
       const melhor = ofertas[0];
-      const qtd = qtyNum(s.quantity);
+      const qtd = qtdCompra(s.productName, s.quantity).unidades;
       const economia = melhor && ofAtual && melhor.supplier !== atual ? (ofAtual.unit - melhor.unit) * qtd : 0;
       return { s, ofertas, atual, melhor, ofAtual, qtd, economia };
     });

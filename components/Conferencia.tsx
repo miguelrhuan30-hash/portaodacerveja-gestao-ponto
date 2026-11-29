@@ -196,11 +196,14 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
   const saveProductCount = async (code: string, name: string, value: string): Promise<boolean> => {
     if (!selectedConference) return false;
     const latest = conferences.find(c => c.id === selectedConference.id) || selectedConference;
-    const newProducts = latest.products.map(p =>
-      p['Código'] === code && p.Nome === name
-        ? { ...p, mov: value, done: value !== '' }
-        : p
-    );
+    const now = Date.now();
+    const newProducts = latest.products.map(p => {
+      if (!(p['Código'] === code && p.Nome === name)) return p;
+      const { countedAt: _old, ...rest } = p as any;
+      return value !== ''
+        ? { ...rest, mov: value, done: true, countedAt: now }
+        : { ...rest, mov: '', done: false };
+    });
     const doneItems = newProducts.filter(p => p.done).length;
     const status = doneItems === newProducts.length ? 'done' : 'pending';
     try {
@@ -236,6 +239,22 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
     if (!selectedConference || !selectedProduct || countValue === '') return;
     const ok = await saveProductCount(selectedProduct['Código'], selectedProduct.Nome, countValue);
     if (ok) {
+      // Modo cartão: salva e já abre o próximo item ainda não contado (na ordem da conferência).
+      goToNextPending(selectedProduct);
+    }
+  };
+
+  const goToNextPending = (current: StockProduct) => {
+    if (!selectedConference) return;
+    const prods = selectedConference.products;
+    const idx = prods.findIndex(p => p['Código'] === current['Código'] && p.Nome === current.Nome);
+    const order = [...prods.slice(idx + 1), ...prods.slice(0, idx)];
+    const next = order.find(p => !p.done);
+    if (next) {
+      setSelectedProduct(next);
+      setSelectedProductIndex(prods.findIndex(p => p['Código'] === next['Código'] && p.Nome === next.Nome));
+      setCountValue('');
+    } else {
       setScreen('LIST');
       setCountValue('');
       setSelectedProduct(null);
@@ -636,7 +655,14 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
           <button onClick={() => setScreen('LIST')} className="p-2 bg-white rounded-full shadow-sm hover:bg-slate-50">
             <ArrowLeft size={20} />
           </button>
-          <h3 className="text-xl font-bold text-slate-800">Registrar Contagem</h3>
+          <div>
+            <h3 className="text-xl font-bold text-slate-800">Registrar Contagem</h3>
+            {selectedConference && (
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                {selectedConference.doneItems} de {selectedConference.totalItems} contados
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
@@ -692,11 +718,17 @@ const Conferencia: React.FC<ConferenciaProps> = ({ currentUser }) => {
             </div>
 
             <div className="flex gap-3 pt-4">
-              <button 
+              <button
                 onClick={() => setScreen('LIST')}
                 className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-4 rounded-xl font-bold transition-colors"
               >
-                Cancelar
+                Lista
+              </button>
+              <button
+                onClick={() => goToNextPending(selectedProduct)}
+                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-4 rounded-xl font-bold transition-colors"
+              >
+                Pular
               </button>
               <button 
                 onClick={saveCount}

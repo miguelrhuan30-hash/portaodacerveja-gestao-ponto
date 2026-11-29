@@ -1,8 +1,9 @@
 
 import React, { useRef, useState } from 'react';
-import { PackageSearch, Plus, Clock, CheckCircle2, ShoppingCart, AlertTriangle, X, Tag, Trash2, Settings, List, Archive, Check, UploadCloud, Copy, Pencil, Truck, Sparkles } from 'lucide-react';
+import { PackageSearch, Plus, Clock, CheckCircle2, ShoppingCart, AlertTriangle, X, Tag, Trash2, Settings, List, Archive, Check, UploadCloud, Copy, Pencil, Truck, Sparkles, Search } from 'lucide-react';
 import { ProductShortage, ShortageUrgency, ShortageStatus, SystemUser } from '../types';
 import Cotacao from './Cotacao';
+import { qtdCompra, parseEmbalagem, totalItem } from '../utils/embalagem';
 
 interface ProductShortageProps {
   shortages: ProductShortage[];
@@ -19,6 +20,12 @@ const FORNECEDORES_BASE = ['MB Atacado', 'I44 Distribuidora', 'Bertin Bebidas', 
 
 const numBR = (v: any) => { const n = Number(String(v ?? '').replace(',', '.')); return isFinite(n) ? n : 0; };
 const money = (n?: number) => (n === undefined || n === null) ? '' : `R$ ${Number(n).toFixed(2).replace('.', ',')}`;
+const semAcento = (t: string) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// Busca por nome ou código: todas as palavras digitadas precisam aparecer
+const casaBusca = (s: { productName: string; code?: string }, termo: string) => {
+  const alvo = semAcento(`${s.productName} ${s.code || ''}`);
+  return semAcento(termo).split(/\s+/).filter(Boolean).every(p => alvo.includes(p));
+};
 const fmtDate = (d?: string) => d ? d.split('-').reverse().join('/') : '';
 
 // CSV da lista de compras sugerida (colunas: prioridade;produto;codigo;quantidade;ultimo_fornecedor;ultimo_valor;ultima_data;observacao)
@@ -62,6 +69,7 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
   const [filterStatus, setFilterStatus] = useState<ShortageStatus | 'ALL'>('ALL');
   const [newCategory, setNewCategory] = useState('');
   const [supplierFilter, setSupplierFilter] = useState('');
+  const [busca, setBusca] = useState('');
   const [editingId, setEditingId] = useState('');
   const [edit, setEdit] = useState({ quantity: '', lastSupplier: '', lastCost: '' });
   const [copied, setCopied] = useState(false);
@@ -93,14 +101,29 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
     // Sub-filtro dos botões (pílulas)
     if (filterStatus === 'ALL') return true;
     return s.status === filterStatus;
-  }).filter(s => !supplierFilter || supplierOf(s) === supplierFilter);
+  }).filter(s => !supplierFilter || supplierOf(s) === supplierFilter)
+    .filter(s => !busca.trim() || casaBusca(s, busca));
 
   const isOpen = (s: ProductShortage) => !(s.status === 'COMPRADO' || s.status === 'RECEBIDO' || s.archived);
   const suppliers = Array.from(new Set(shortages.filter(isOpen).map(s => supplierOf(s)))).sort();
 
+  const ordemUrg: Record<string, number> = { ALTA: 0, MEDIA: 1, BAIXA: 2 };
+  const copiarTexto = (texto: string, ok: () => void) => {
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(texto).then(ok).catch(() => prompt('Copie o pedido:', texto));
+    else prompt('Copie o pedido:', texto);
+  };
+  // Linhas no formato de compra: "30 FD Heineken 350ml"
+  const linhasPedido = (itens: ProductShortage[]) =>
+    [...itens].sort((a, b) => ordemUrg[a.urgency] - ordemUrg[b.urgency]).map(s => qtdCompra(s.productName, s.quantity).linha);
+  const totalDe = (itens: ProductShortage[]) => itens.reduce((t, s) => t + totalItem(s.productName, s.quantity, s.lastCost), 0);
+
+  // Pedido SÓ do fornecedor escolhido (itens abertos), pronto para mandar
   const copiarPedido = () => {
-    const txt = `Pedido${supplierFilter ? ' - ' + supplierFilter : ''}:\n` + filteredShortages.map(s => `${s.quantity || '?'} - ${s.productName}`).join('\n');
-    navigator.clipboard?.writeText(txt).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
+    if (!supplierFilter) { copiarListaCompleta(); return; }
+    const itens = shortages.filter(s => isOpen(s) && supplierOf(s) === supplierFilter);
+    if (itens.length === 0) { alert(`Nenhum item aberto para ${supplierFilter}.`); return; }
+    const texto = [`*Pedido - ${supplierFilter}*`, new Date().toLocaleDateString('pt-BR'), '', ...linhasPedido(itens)].join('\n');
+    copiarTexto(texto, () => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
   };
 
   // Lista COMPLETA (todos os itens abertos, agrupados por fornecedor) formatada para WhatsApp
@@ -108,21 +131,13 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
     const abertos = shortages.filter(isOpen);
     if (abertos.length === 0) { alert('A lista de compras está vazia.'); return; }
     const titulo = abertos.find(s => s.listTitle)?.listTitle;
-    const ordem: Record<string, number> = { ALTA: 0, MEDIA: 1, BAIXA: 2 };
     const grupos: Record<string, ProductShortage[]> = {};
     abertos.forEach(s => { const k = supplierOf(s); (grupos[k] = grupos[k] || []).push(s); });
     const linhas: string[] = [`*LISTA DE COMPRAS${titulo ? ' - ' + titulo : ''}*`, new Date().toLocaleDateString('pt-BR'), ''];
     Object.keys(grupos).sort((a, b) => a === 'Sem fornecedor' ? 1 : b === 'Sem fornecedor' ? -1 : a.localeCompare(b)).forEach(f => {
-      linhas.push(`*${f}*`);
-      grupos[f].sort((a, b) => ordem[a.urgency] - ordem[b.urgency]).forEach(s => {
-        linhas.push(`${s.quantity || '?'} - ${s.productName}`);
-      });
-      linhas.push('');
+      linhas.push(`*${f}*`, ...linhasPedido(grupos[f]), '');
     });
-    const texto = linhas.join('\n');
-    const ok = () => { setCopiedFull(true); setTimeout(() => setCopiedFull(false), 2500); };
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(texto).then(ok).catch(() => prompt('Copie a lista:', texto));
-    else prompt('Copie a lista:', texto);
+    copiarTexto(linhas.join('\n'), () => { setCopiedFull(true); setTimeout(() => setCopiedFull(false), 2500); });
   };
 
   const importarLista = async (file: File) => {
@@ -136,7 +151,7 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
       onAddShortage({
         id: Math.random().toString(36).substr(2, 9),
         productName: it.name, category: 'Lista de compras',
-        quantity: it.qty ? `${it.qty} un` : '',
+        quantity: it.qty ? `${it.qty} ${parseEmbalagem(it.name)?.tipo || 'un'}` : '',
         urgency: it.priority <= 1 ? 'ALTA' : it.priority === 2 ? 'MEDIA' : 'BAIXA',
         status: 'PENDENTE', requestedBy: currentUser.name, requestedAt: Date.now(), archived: false,
         origin: 'SUGESTAO',
@@ -282,19 +297,40 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
       {activeView === 'COTACAO' && <Cotacao currentUser={currentUser} shortages={shortages} onUpdateShortage={onUpdateShortage} />}
 
       {activeView !== 'COTACAO' && (<>
-      {activeView === 'ACTIVE' && shortages.some(isOpen) && (
+      {activeView === 'ACTIVE' && shortages.some(isOpen) && !supplierFilter && (
         <button onClick={copiarListaCompleta} className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all">
           <Copy size={18} /> {copiedFull ? 'Lista copiada! Cole no WhatsApp' : 'Copiar lista de compras completa'}
         </button>
       )}
 
-      {activeView === 'ACTIVE' && suppliers.length > 1 && (
+      <div className="relative">
+        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar produto pelo nome ou código..." className="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-bold" />
+        {busca && <button onClick={() => setBusca('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" title="Limpar busca"><X size={16} /></button>}
+      </div>
+      {busca.trim() && filteredShortages.length === 0 && (() => {
+        const ultimo = shortages.filter(s => casaBusca(s, busca) && (s.lastCost !== undefined || s.lastSupplier)).sort((a, b) => b.requestedAt - a.requestedAt)[0];
+        return (
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs text-slate-700">
+            <b>"{busca.trim()}"</b> não está {activeView === 'ACTIVE' ? 'na lista de compras aberta' : 'no histórico'}{supplierFilter ? ` de ${supplierFilter}` : ''}.
+            {ultimo ? <span> Última compra registrada: <b>{ultimo.productName}</b> · {ultimo.lastSupplier || 'fornecedor não informado'}{ultimo.lastCost !== undefined ? ` · ${money(ultimo.lastCost)}/un` : ''}{ultimo.lastDate ? ` · ${fmtDate(ultimo.lastDate)}` : ''}</span> : null}
+          </div>
+        );
+      })()}
+
+      {activeView === 'ACTIVE' && supplierFilter && (
+        <button onClick={copiarPedido} className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all">
+          <Copy size={18} /> {copied ? 'Pedido copiado! Cole no WhatsApp' : `Copiar pedido - ${supplierFilter}`}
+        </button>
+      )}
+
+      {activeView === 'ACTIVE' && suppliers.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           <button onClick={() => setSupplierFilter('')} className={`px-3 py-1.5 rounded-full text-[11px] font-black whitespace-nowrap border ${supplierFilter === '' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-500 border-slate-200'}`}>Todos</button>
           {suppliers.map(f => (
             <button key={f} onClick={() => setSupplierFilter(f)} className={`px-3 py-1.5 rounded-full text-[11px] font-black whitespace-nowrap border ${supplierFilter === f ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-500 border-slate-200'}`}>{f}</button>
           ))}
-          <button onClick={copiarPedido} className="ml-auto shrink-0 px-3 py-1.5 rounded-full text-[11px] font-black bg-emerald-50 border border-emerald-300 text-emerald-700 flex items-center gap-1"><Copy size={12} /> {copied ? 'Copiado!' : 'Copiar pedido'}</button>
+          <span className="ml-auto shrink-0 text-[11px] font-black text-slate-500 whitespace-nowrap">{filteredShortages.length} itens{totalDe(filteredShortages) > 0 ? ` · ${money(totalDe(filteredShortages))}` : ''}</span>
         </div>
       )}
 
@@ -341,7 +377,7 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-1.5">
                   {editingId === shortage.id ? (
                     <div className="space-y-2">
-                      <input value={edit.quantity} onChange={e => setEdit({ ...edit, quantity: e.target.value })} placeholder="Quantidade a comprar" className="w-full p-2 rounded-lg border text-sm font-bold" />
+                      <input value={edit.quantity} onChange={e => setEdit({ ...edit, quantity: e.target.value })} placeholder="Quantidade (ex.: 2 FD, 3 CX ou 10 un)" className="w-full p-2 rounded-lg border text-sm font-bold" />
                       <input value={edit.lastSupplier} onChange={e => setEdit({ ...edit, lastSupplier: e.target.value })} placeholder="Último fornecedor" className="w-full p-2 rounded-lg border text-sm" />
                       <input value={edit.lastCost} onChange={e => setEdit({ ...edit, lastCost: e.target.value })} inputMode="decimal" placeholder="Último valor pago (un)" className="w-full p-2 rounded-lg border text-sm" />
                       <div className="flex gap-2">
@@ -352,7 +388,7 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
                   ) : (
                     <>
                       <div className="flex items-center justify-between">
-                        <p className="text-[10px] font-black uppercase text-amber-700">Comprar: <span className="text-slate-800 text-sm">{shortage.quantity || '—'}</span></p>
+                        <p className="text-[10px] font-black uppercase text-amber-700">Comprar: <span className="text-slate-800 text-sm">{(() => { const q = qtdCompra(shortage.productName, shortage.quantity); return !shortage.quantity ? '—' : q.emb ? `${q.linha.split(' ').slice(0, 2).join(' ')} c/${q.emb.porEmb} = ${q.unidades} un` : shortage.quantity; })()}</span></p>
                         {canManage && <button onClick={() => startEdit(shortage)} className="text-slate-400 hover:text-amber-700" title="Editar"><Pencil size={14} /></button>}
                       </div>
                       <p className="text-xs text-slate-700 flex items-center gap-1.5"><Truck size={12} className="text-slate-400" /> Último fornecedor: <b>{shortage.lastSupplier || 'não informado'}</b>{!shortage.lastSupplier && shortage.suggestedSupplier ? <span className="text-slate-500"> · sugestão: <b>{shortage.suggestedSupplier}</b></span> : null}</p>
@@ -369,7 +405,7 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
                           </select>
                         </label>
                       )}
-                      <p className="text-xs text-slate-700">Último valor pago: <b>{shortage.lastCost !== undefined ? money(shortage.lastCost) : 'não informado'}</b>{shortage.lastDate ? <span className="text-slate-400"> · {fmtDate(shortage.lastDate)}</span> : null}</p>
+                      <p className="text-xs text-slate-700">Último valor pago: <b>{shortage.lastCost !== undefined ? `${money(shortage.lastCost)}/un` : 'não informado'}</b>{totalItem(shortage.productName, shortage.quantity, shortage.lastCost) > 0 ? <span> · total <b>{money(totalItem(shortage.productName, shortage.quantity, shortage.lastCost))}</b></span> : null}{shortage.lastDate ? <span className="text-slate-400"> · {fmtDate(shortage.lastDate)}</span> : null}</p>
                     </>
                   )}
                 </div>
@@ -422,7 +458,7 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
           );
         })}
 
-        {filteredShortages.length === 0 && (
+        {filteredShortages.length === 0 && !busca.trim() && (
           <div className="col-span-full py-20 text-center space-y-4">
             <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto text-slate-300">
               <PackageSearch size={32} />

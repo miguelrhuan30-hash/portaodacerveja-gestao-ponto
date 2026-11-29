@@ -290,6 +290,9 @@ export interface StockProduct {
   Medida: string;
   mov: string;
   done: boolean;
+  // Hora exata (ms) em que o item foi contado. O ajuste no Menu usa isso para descontar as vendas
+  // ocorridas entre a contagem e o ajuste, sem perder dados no meio do caminho.
+  countedAt?: number;
 }
 
 export interface StockConference {
