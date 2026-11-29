@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Beer, ClipboardList, Clock, Calendar, Users as UsersIcon, LogOut, Menu, X, PackageSearch, AlertCircle, Cpu, Download, Lock, CalendarDays, DollarSign, PieChart, TrendingUp } from 'lucide-react';
+import { Beer, ClipboardList, Clock, Calendar, Users as UsersIcon, LogOut, Menu, X, PackageSearch, AlertCircle, Cpu, Download, Lock, CalendarDays, DollarSign, PieChart, TrendingUp, ShoppingCart, Receipt } from 'lucide-react';
 import { collection, onSnapshot, addDoc, updateDoc, doc, query, orderBy, setDoc, deleteDoc, getDocs, where, writeBatch, getDoc, increment } from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { db, storage, auth } from './firebase';
@@ -16,6 +16,7 @@ import ScheduleManager from './components/ScheduleManager';
 import CashRegister from './components/CashRegister';
 import FinancialReports from './components/FinancialReports';
 import Conferencia from './components/Conferencia';
+import Notas from './components/Notas';
 import LoginView from './components/LoginView';
 import Dashboard from './components/Dashboard';
 import { AppTab, Task, AttendanceEntry, SystemUser, BranchLocation, ProductShortage, TaskStatus, TaskEvidence } from './types';
@@ -226,8 +227,11 @@ const App: React.FC = () => {
         if (userDoc && userDoc.active) {
           setCurrentUser(userDoc);
           setIsLoggedIn(true);
-          setActiveTab(userDoc.permissions.canManageTasks ? AppTab.BOARD : AppTab.ATTENDANCE);
+          setActiveTab(userDoc.permissions.canManageTasks ? AppTab.BOARD : (userDoc.permissions.canViewCompras ? AppTab.SHORTAGE : AppTab.ATTENDANCE));
         } else {
+          // Durante o "Criar conta com Google" o LoginView ainda vai gravar o pedido de acesso: não desloga antes.
+          if (sessionStorage.getItem('pdc_google_signup') === '1') { setIsInitializing(false); return; }
+          try { sessionStorage.setItem('pdc_login_msg', userDoc ? 'Conta ' + firebaseUser.email + ' encontrada, mas inativa/pendente.' : 'Conta ' + firebaseUser.email + ' não está cadastrada no sistema.'); } catch {}
           await signOut(auth);
           setCurrentUser(null);
           setIsLoggedIn(false);
@@ -467,6 +471,22 @@ const App: React.FC = () => {
     await signOut(auth);
   };
 
+  const handleAddUser = async (newUser: SystemUser) => {
+    try {
+      await import('firebase/firestore').then(({ doc, setDoc }) =>
+        setDoc(doc(db, 'users', newUser.id), newUser)
+      );
+    } catch (e: any) {
+      console.error('[handleAddUser] Erro ao salvar usuário no Firestore:', e);
+      alert(
+        '❌ Erro ao salvar o usuário no banco de dados.\n\n' +
+        'O usuário foi criado no Firebase Auth, mas não foi salvo no Firestore.\n' +
+        'Detalhe: ' + (e?.message || 'Erro desconhecido') + '\n\n' +
+        'Por favor, tente novamente ou verifique as permissões do Firestore.'
+      );
+    }
+  };
+
   if (isInitializing) return <div className="min-h-screen bg-amber-950 flex items-center justify-center flex-col gap-4 text-amber-200"><Beer className="animate-bounce w-12 h-12" /><p className="font-black text-xs uppercase tracking-widest">Sincronizando...</p></div>;
   if (!isLoggedIn || !currentUser) return <LoginView />;
 
@@ -491,8 +511,9 @@ const App: React.FC = () => {
                   <TrendingUp size={22}/> <span>Dashboard</span>
                 </button>
               )}
-              <button onClick={() => { setActiveTab(AppTab.SHORTAGE); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.SHORTAGE ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><PackageSearch size={22} /> <span>Estoque</span></button>
+              <button onClick={() => { setActiveTab(AppTab.SHORTAGE); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.SHORTAGE ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><PackageSearch size={22} /> <span>Estoque e Compras</span></button>
               {(currentUser.permissions.canViewConferencia || currentUser.permissions.canManageConferencia || currentUser.role === 'ADMIN' || currentUser.role === 'MASTER') && <button onClick={() => { setActiveTab(AppTab.CONFERENCIA); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.CONFERENCIA ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><ClipboardList size={22} /> <span>Conferência</span></button>}
+              {(currentUser.permissions.canViewCompras || currentUser.permissions.canManageCompras || currentUser.role === 'ADMIN' || currentUser.role === 'MASTER') && <button onClick={() => { setActiveTab(AppTab.NOTAS); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.NOTAS ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><Receipt size={22} /> <span>Notas</span></button>}
               {currentUser.permissions.canManageCash && <button onClick={() => { setActiveTab(AppTab.CASH); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.CASH ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><DollarSign size={22} /> <span>Caixa</span></button>}
               {currentUser.permissions.canRecordAttendance && <button onClick={() => { setActiveTab(AppTab.ATTENDANCE); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.ATTENDANCE ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><Clock size={22} /> <span>Ponto</span></button>}
               {currentUser.permissions.canViewReports && <button onClick={() => { setActiveTab(AppTab.REPORTS); setIsSidebarOpen(false); }} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === AppTab.REPORTS ? 'bg-amber-600 shadow-lg' : 'hover:bg-amber-900/50 text-amber-100'}`}><Calendar size={22} /> <span>Gestão</span></button>}
@@ -558,10 +579,11 @@ const App: React.FC = () => {
             {activeTab === AppTab.CASH && <CashRegister currentUser={currentUser} />}
             {activeTab === AppTab.FINANCIAL && <FinancialReports users={users} />}
             {activeTab === AppTab.CONFERENCIA && <Conferencia currentUser={currentUser} />}
+            {activeTab === AppTab.NOTAS && <Notas currentUser={currentUser} />}
             {activeTab === AppTab.ATTENDANCE && <div className="max-w-4xl mx-auto space-y-8"><TimeClock currentUser={currentUser} locations={locations} lastEntry={userLastEntry} onPunch={(e) => addDoc(collection(db, 'pontos'), e)} onGoToProfile={() => setActiveTab(AppTab.PROFILE)} onRequestCashOpen={() => setActiveTab(AppTab.CASH)} /><div className="bg-white rounded-[2rem] border overflow-hidden shadow-sm"><div className="p-6 border-b font-bold text-slate-800 flex items-center gap-2"><Clock size={18} className="text-amber-500" /> Registros de Ponto</div><AttendanceLog logs={attendance.filter(l => l.employeeId === currentUser.id)} /></div></div>}
             {activeTab === AppTab.REPORTS && <AttendanceReports logs={attendance} users={users} tasks={tasks} locations={locations} onSaveLocation={handleSaveLocation} onDeleteLocation={handleDeleteLocation} onDeleteAttendance={handleDeleteAttendance} versionInfo={versionData} currentUser={currentUser} />}
             {activeTab === AppTab.SCHEDULE && <ScheduleManager users={users} currentUser={currentUser} attendance={attendance} onUpdateUser={(u) => setDoc(doc(db, 'users', u.id), u)} />}
-            {activeTab === AppTab.USERS && <UserManagement users={users} onUpdateUser={(u) => setDoc(doc(db, 'users', u.id), u)} onAddUser={(u) => setDoc(doc(db, 'users', u.id), u)} onDeleteUser={handleDeleteUser} />}
+            {activeTab === AppTab.USERS && <UserManagement users={users} onUpdateUser={(u) => setDoc(doc(db, 'users', u.id), u)} onAddUser={handleAddUser} onDeleteUser={handleDeleteUser} />}
             {activeTab === AppTab.PROFILE && <UserProfile user={currentUser} tasks={tasks} onUpdateUser={(u) => setDoc(doc(db, 'users', u.id), u)} />}
           </div>
           <footer className="mt-12 py-6 border-t border-slate-200 flex flex-col items-center gap-1 opacity-40"><p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Portão da Cerveja &copy; 2026</p><div className="flex items-center gap-2 text-[9px] font-bold text-amber-600 uppercase"><Cpu size={10} /><span>Versão {versionData.version}</span></div></footer>

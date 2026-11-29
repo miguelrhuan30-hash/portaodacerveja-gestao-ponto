@@ -16,6 +16,7 @@ RUN npm ci --omit=dev
 
 # Copia o servidor e os arquivos necessários
 COPY server.js .
+COPY cotacao.js .
 COPY manifest.json .
 COPY service-worker.js .
 COPY version.json .

@@ -10,9 +10,12 @@ const port = process.env.PORT || 8080;
 app.use(helmet({
   contentSecurityPolicy: false,
   crossOriginEmbedderPolicy: false,
+  // Login com Google abre popup: 'same-origin' bloqueava o retorno do popup.
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+  crossOriginResourcePolicy: false,
 }));
 
-app.use(express.json({ limit: '3mb' }));
+app.use(express.json({ limit: '14mb' }));
 
 // ── Rate limiting simples (sem dependência extra) ─────────────────
 const requestCounts = new Map();
@@ -78,6 +81,32 @@ app.post('/api/analyze-face', rateLimit(10, 60_000), async (req, res) => {
     return res.status(500).json({ error: 'Falha na análise biométrica' });
   }
 });
+
+// ── Proxy do login Firebase (mesmo domínio do app) ───────────────
+// Evita o bloqueio de armazenamento entre domínios no Chrome do celular.
+const FIREBASE_AUTH_HOST = 'https://gen-lang-client-0756600199.firebaseapp.com';
+app.all(['/__/auth/*', '/__/firebase/*'], async (req, res) => {
+  try {
+    const target = FIREBASE_AUTH_HOST + req.originalUrl;
+    const headers = {};
+    if (req.headers['accept']) headers['accept'] = req.headers['accept'];
+    if (req.headers['accept-language']) headers['accept-language'] = req.headers['accept-language'];
+    if (req.headers['user-agent']) headers['user-agent'] = req.headers['user-agent'];
+    const r = await fetch(target, { method: req.method, headers, redirect: 'manual' });
+    res.status(r.status);
+    for (const h of ['content-type', 'cache-control', 'location']) {
+      const v = r.headers.get(h);
+      if (v) res.setHeader(h, v);
+    }
+    res.send(Buffer.from(await r.arrayBuffer()));
+  } catch (err) {
+    console.error('[proxy auth]', err.message);
+    res.status(502).send('Erro no proxy de login');
+  }
+});
+
+// ── Cotação com IA (lê tabelas de preço dos fornecedores) ─────────
+require('./cotacao')(app, rateLimit);
 
 // ── Arquivos estáticos (pasta dist compilada pelo Vite) ───────────
 const distPath = path.join(__dirname, 'dist');

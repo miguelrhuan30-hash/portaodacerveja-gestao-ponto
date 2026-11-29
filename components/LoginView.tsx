@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Beer, Eye, EyeOff, LogIn } from 'lucide-react';
 import {
   signInWithEmailAndPassword,
-  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
   signOut
 } from 'firebase/auth';
 import { auth, db } from '../firebase';
-import { collection, query, where, getDocs, addDoc, updateDoc, doc } from 'firebase/firestore';
+import { collection, query, where, getDocs, addDoc, updateDoc, setDoc, doc } from 'firebase/firestore';
 
 const googleProvider = new GoogleAuthProvider();
 
@@ -16,6 +17,7 @@ const LoginView: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [diag, setDiag] = useState<string>(() => { try { const m = sessionStorage.getItem('pdc_login_msg') || ''; sessionStorage.removeItem('pdc_login_msg'); return m; } catch { return ''; } });
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,11 +40,39 @@ const LoginView: React.FC = () => {
     }
   };
 
-  const handleGoogleLogin = async () => {
+  // Login com Google por REDIRECIONAMENTO (popups falham em muitos celulares).
+  const handleGoogleLogin = async (allowSignup = false) => {
     setIsLoading(true);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const firebaseUser = result.user;
+      sessionStorage.setItem('pdc_google_signup', allowSignup ? '1' : '0');
+      sessionStorage.setItem('pdc_google_started', '1');
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err: any) {
+      sessionStorage.removeItem('pdc_google_signup');
+      alert('Erro ao iniciar login com Google: ' + (err?.code || err?.message || 'desconhecido'));
+      setIsLoading(false);
+    }
+  };
+
+  // Ao voltar do Google, processa o resultado
+  useEffect(() => {
+    getRedirectResult(auth).then(async (result) => {
+      if (!result) { try { if (sessionStorage.getItem('pdc_google_started') === '1') { sessionStorage.removeItem('pdc_google_started'); setDiag('Voltou do Google sem concluir o login (resultado vazio). Abra o endereço direto no Chrome e tente de novo.'); } } catch {} return; }
+      try { sessionStorage.removeItem('pdc_google_started'); } catch {}
+      setDiag('Conta Google: ' + (result.user.email || '?') + ' — verificando cadastro...');
+      const allowSignup = sessionStorage.getItem('pdc_google_signup') === '1';
+      await processGoogleUser(result.user, allowSignup);
+    }).catch((err: any) => {
+      sessionStorage.removeItem('pdc_google_signup');
+      setDiag('Erro no login com Google: ' + (err?.code || err?.message || 'desconhecido'));
+      alert('Erro no login com Google: ' + (err?.code || err?.message || 'desconhecido'));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const processGoogleUser = async (firebaseUser: any, allowSignup: boolean) => {
+    setIsLoading(true);
+    try {
 
       const usersRef = collection(db, 'users');
       const [snapUid, snapEmail] = await Promise.all([
@@ -64,6 +94,36 @@ const LoginView: React.FC = () => {
         return;
       }
 
+      // Já cadastrado, mas aguardando aprovação do dono
+      if (userDoc && userDoc.data().pending) {
+        await signOut(auth);
+        alert('Seu pedido de acesso já foi enviado e está aguardando aprovação do gestor.');
+        return;
+      }
+
+      // CRIAR CONTA COM GOOGLE: registra o pedido (inativo) para o dono aprovar na tela Equipe
+      if (allowSignup && !userDoc) {
+        await setDoc(doc(db, 'users', firebaseUser.uid), {
+          id: firebaseUser.uid,
+          firebaseUid: firebaseUser.uid,
+          name: firebaseUser.displayName || (firebaseUser.email || 'Novo usuário'),
+          email: (firebaseUser.email || '').toLowerCase(),
+          role: 'EMPLOYEE',
+          active: false,
+          pending: true,
+          points: 0,
+          permissions: {
+            canManageTasks: false, canRecordAttendance: true, canViewReports: false, canManageUsers: false,
+            canManageShortages: false, canManageCash: false, canViewConferencia: false, canManageConferencia: false,
+            canViewCompras: false, canManageCompras: false
+          },
+          requestedAt: Date.now()
+        });
+        await signOut(auth);
+        alert('Conta criada! Seu pedido de acesso foi enviado. Assim que o gestor aprovar, entre com o Google.');
+        return;
+      }
+
       // Usuário não cadastrado: bloquear + notificar MASTER
       await signOut(auth);
       await addDoc(collection(db, 'access_attempts'), {
@@ -82,10 +142,9 @@ const LoginView: React.FC = () => {
       );
 
     } catch (err: any) {
-      if (err.code !== 'auth/popup-closed-by-user') {
-        alert('Erro ao entrar com Google. Tente novamente.');
-      }
+      alert('Erro ao entrar com Google: ' + (err?.code || err?.message || 'desconhecido'));
     } finally {
+      sessionStorage.removeItem('pdc_google_signup');
       setIsLoading(false);
     }
   };
@@ -99,6 +158,8 @@ const LoginView: React.FC = () => {
           <p className="text-amber-400/70 text-sm">Sistema de Gestão</p>
         </div>
 
+        {diag && <div className="bg-amber-100 text-amber-900 text-xs font-bold rounded-2xl p-3 text-center">{diag}</div>}
+
         <form onSubmit={handleEmailLogin} className="bg-amber-900/40 rounded-3xl p-6 space-y-4 border border-amber-800/40">
           <div className="space-y-1">
             <label className="text-xs font-bold text-amber-300 uppercase tracking-wider">Email</label>
@@ -108,7 +169,7 @@ const LoginView: React.FC = () => {
               onChange={e => setEmail(e.target.value)}
               placeholder="seu@email.com"
               required
-              className="w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm"
+              className="login-input w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm"
             />
           </div>
 
@@ -121,7 +182,7 @@ const LoginView: React.FC = () => {
                 onChange={e => setPassword(e.target.value)}
                 placeholder="••••••••"
                 required
-                className="w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm pr-12"
+                className="login-input w-full bg-amber-950/60 border border-amber-800/50 rounded-2xl px-4 py-3 text-white placeholder-amber-700 focus:outline-none focus:border-amber-500 text-sm pr-12"
               />
               <button
                 type="button"
@@ -153,7 +214,7 @@ const LoginView: React.FC = () => {
 
           <button
             type="button"
-            onClick={handleGoogleLogin}
+            onClick={() => handleGoogleLogin(false)}
             disabled={isLoading}
             className="w-full flex items-center justify-center gap-3 px-4 py-3 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-2xl font-bold text-sm transition-all"
           >
@@ -165,10 +226,19 @@ const LoginView: React.FC = () => {
             </svg>
             Entrar com Google
           </button>
+
+          <button
+            type="button"
+            onClick={() => handleGoogleLogin(true)}
+            disabled={isLoading}
+            className="w-full px-4 py-3 border border-amber-600/60 hover:bg-amber-900/40 disabled:opacity-50 text-amber-200 rounded-2xl font-bold text-sm transition-all"
+          >
+            Criar conta com Google
+          </button>
         </form>
 
         <p className="text-center text-amber-800/60 text-xs">
-          Portão da Cerveja © 2026
+          Portão da Cerveja © 2026 · build 24
         </p>
       </div>
     </div>

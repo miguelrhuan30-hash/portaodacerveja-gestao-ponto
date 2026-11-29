@@ -43,6 +43,30 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
 
+    // Conferência de estoque (o app grava aqui)
+    match /stock_conferences/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // Avisos de itens a conferir
+    match /check_alerts/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // Lista de compras da semana
+    match /purchase_lists/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // Notas fiscais (fotos + histórico)
+    match /invoice_notes/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /price_quotes/{docId} {
+      allow read, write: if isAuthenticated();
+    }
+
     match /access_attempts/{docId} {
       allow create: if true;
       allow read, write: if isAuthenticated();
