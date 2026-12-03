@@ -3,6 +3,7 @@ import { Camera, Receipt, Trash2, CheckCircle2, Clock, X, Wallet, CalendarClock 
 import { collection, onSnapshot, addDoc, updateDoc, doc, deleteDoc, query, orderBy } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../firebase';
+import { useFornecedoresConhecidos } from '../utils/fornecedores';
 import { SystemUser, InvoiceNote } from '../types';
 
 interface NotasProps {
@@ -27,9 +28,11 @@ const compress = (file: File): Promise<Blob> => new Promise((resolve, reject) =>
 
 const today = () => new Date().toISOString().split('T')[0];
 
+const SEM_ITENS: never[] = [];
 const Notas: React.FC<NotasProps> = ({ currentUser }) => {
   const [notes, setNotes] = useState<InvoiceNote[]>([]);
   const [supplier, setSupplier] = useState('');
+  const fornecedores = useFornecedoresConhecidos(SEM_ITENS);
   const [noteDate, setNoteDate] = useState(today());
   const [value, setValue] = useState('');
   const [obs, setObs] = useState('');
@@ -101,7 +104,8 @@ const Notas: React.FC<NotasProps> = ({ currentUser }) => {
     <div className="max-w-3xl mx-auto space-y-5">
       <div className="bg-white border rounded-3xl p-5 space-y-3">
         <h3 className="font-black text-slate-800 flex items-center gap-2"><Camera size={18} className="text-amber-600" /> Enviar nota fiscal</h3>
-        <input value={supplier} onChange={e => setSupplier(e.target.value)} placeholder="Fornecedor (ex.: MB, AmBev, Coca-Cola)" className="w-full p-3 rounded-xl border font-bold text-sm" />
+        <input list="forn-notas" value={supplier} onChange={e => setSupplier(e.target.value)} placeholder="Fornecedor (ex.: Atacadão Nação, MB, AmBev)" className="w-full p-3 rounded-xl border font-bold text-sm" />
+        <datalist id="forn-notas">{fornecedores.map(f => <option key={f} value={f} />)}</datalist>
         <div className="grid grid-cols-2 gap-2">
           <input type="date" value={noteDate} onChange={e => setNoteDate(e.target.value)} className="p-3 rounded-xl border font-bold text-sm" />
           <input value={value} onChange={e => setValue(e.target.value)} inputMode="decimal" placeholder="Valor total (opcional)" className="p-3 rounded-xl border font-bold text-sm" />

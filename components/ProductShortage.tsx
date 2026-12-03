@@ -4,6 +4,7 @@ import { PackageSearch, Plus, Clock, CheckCircle2, ShoppingCart, AlertTriangle, 
 import { ProductShortage, ShortageUrgency, ShortageStatus, SystemUser } from '../types';
 import Cotacao from './Cotacao';
 import { qtdCompra, parseEmbalagem, totalItem } from '../utils/embalagem';
+import { supplierOf, useFornecedoresConhecidos } from '../utils/fornecedores';
 
 interface ProductShortageProps {
   shortages: ProductShortage[];
@@ -15,8 +16,6 @@ interface ProductShortageProps {
   onUpdateCategories: (categories: string[]) => void;
 }
 
-const supplierOf = (s: { orderSupplier?: string; lastSupplier?: string; suggestedSupplier?: string }) => s.orderSupplier || s.lastSupplier || s.suggestedSupplier || 'Sem fornecedor';
-const FORNECEDORES_BASE = ['MB Atacado', 'I44 Distribuidora', 'Bertin Bebidas', 'Gelo&Gelo', 'Heineken (HNK)', 'Coca-Cola', 'AmBev', 'Roldão', 'Zé Delivery'];
 
 const numBR = (v: any) => { const n = Number(String(v ?? '').replace(',', '.')); return isFinite(n) ? n : 0; };
 const money = (n?: number) => (n === undefined || n === null) ? '' : `R$ ${Number(n).toFixed(2).replace('.', ',')}`;
@@ -106,6 +105,10 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
 
   const isOpen = (s: ProductShortage) => !(s.status === 'COMPRADO' || s.status === 'RECEBIDO' || s.archived);
   const suppliers = Array.from(new Set(shortages.filter(isOpen).map(s => supplierOf(s)))).sort();
+  // Todos os fornecedores conhecidos (fixos + Notas + Cotações + histórico), mesmo sem item aberto
+  const fornecedoresConhecidos = useFornecedoresConhecidos(shortages);
+  const abertosPor = (f: string) => shortages.filter(s => isOpen(s) && supplierOf(s) === f).length;
+  const pilulas = [...suppliers, ...fornecedoresConhecidos.filter(f => !suppliers.includes(f))];
 
   const ordemUrg: Record<string, number> = { ALTA: 0, MEDIA: 1, BAIXA: 2 };
   const copiarTexto = (texto: string, ok: () => void) => {
@@ -324,12 +327,13 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
         </button>
       )}
 
-      {activeView === 'ACTIVE' && suppliers.length > 0 && (
+      {activeView === 'ACTIVE' && pilulas.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           <button onClick={() => setSupplierFilter('')} className={`px-3 py-1.5 rounded-full text-[11px] font-black whitespace-nowrap border ${supplierFilter === '' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-500 border-slate-200'}`}>Todos</button>
-          {suppliers.map(f => (
-            <button key={f} onClick={() => setSupplierFilter(f)} className={`px-3 py-1.5 rounded-full text-[11px] font-black whitespace-nowrap border ${supplierFilter === f ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-500 border-slate-200'}`}>{f}</button>
-          ))}
+          {pilulas.map(f => {
+            const n = abertosPor(f);
+            return <button key={f} onClick={() => setSupplierFilter(f)} className={`px-3 py-1.5 rounded-full text-[11px] font-black whitespace-nowrap border ${supplierFilter === f ? 'bg-amber-600 text-white border-amber-600' : n > 0 ? 'bg-white text-slate-500 border-slate-200' : 'bg-slate-50 text-slate-400 border-dashed border-slate-200'}`}>{f}{n > 0 ? ` (${n})` : ''}</button>;
+          })}
           <span className="ml-auto shrink-0 text-[11px] font-black text-slate-500 whitespace-nowrap">{filteredShortages.length} itens{totalDe(filteredShortages) > 0 ? ` · ${money(totalDe(filteredShortages))}` : ''}</span>
         </div>
       )}
@@ -400,7 +404,7 @@ const ProductShortageComponent: React.FC<ProductShortageProps> = ({
                             if (v === '__outro') { v = (prompt('Nome do fornecedor:') || '').trim(); if (!v) return; }
                             onUpdateShortage(shortage.id, { orderSupplier: v });
                           }} className="flex-1 p-1.5 rounded-lg border bg-white text-xs font-bold">
-                            {Array.from(new Set([supplierOf(shortage), ...FORNECEDORES_BASE, ...suppliers])).filter(x => x !== 'Sem fornecedor' || supplierOf(shortage) === 'Sem fornecedor').map(f => <option key={f} value={f}>{f}</option>)}
+                            {Array.from(new Set([supplierOf(shortage), ...fornecedoresConhecidos])).filter(x => x !== 'Sem fornecedor' || supplierOf(shortage) === 'Sem fornecedor').map(f => <option key={f} value={f}>{f}</option>)}
                             <option value="__outro">Outro...</option>
                           </select>
                         </label>

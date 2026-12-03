@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 import { auth, db } from '../firebase';
 import { ProductShortage, SystemUser } from '../types';
 import { qtdCompra } from '../utils/embalagem';
+import { supplierOf, useFornecedoresConhecidos } from '../utils/fornecedores';
 
 interface Props {
   currentUser: SystemUser;
@@ -36,9 +37,7 @@ interface Quote {
   items: QuoteItem[];
 }
 
-const FORNECEDORES_BASE = ['MB Atacado', 'I44 Distribuidora', 'Bertin Bebidas', 'Gelo&Gelo', 'Heineken (HNK)', 'Coca-Cola', 'AmBev', 'Roldão', 'Zé Delivery'];
 const money = (n: number) => `R$ ${n.toFixed(2).replace('.', ',')}`;
-const supplierOf = (s: ProductShortage) => s.orderSupplier || s.lastSupplier || s.suggestedSupplier || 'Sem fornecedor';
 const diasDesde = (ts: number) => Math.floor((Date.now() - ts) / 86400000);
 
 const compressImage = (file: File): Promise<string> => new Promise((resolve, reject) => {
@@ -83,7 +82,7 @@ const Cotacao: React.FC<Props> = ({ currentUser, shortages, onUpdateShortage }) 
     return onSnapshot(q, snap => setQuotes(snap.docs.map(d => ({ id: d.id, ...(d.data() as any) } as Quote))), e => console.error('[Cotacao]', e));
   }, []);
 
-  const suppliersKnown = useMemo(() => Array.from(new Set([...FORNECEDORES_BASE, ...quotes.map(q => q.supplier), ...abertos.map(supplierOf)])).filter(s => s && s !== 'Sem fornecedor'), [quotes, abertos]);
+  const suppliersKnown = useFornecedoresConhecidos(shortages);
 
   // ---------- Análise com IA ----------
   const analisar = async () => {
